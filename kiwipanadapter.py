@@ -3327,6 +3327,11 @@ class PanadapterApp:
         if self._manual:
             return   # Manual owns the mode/passband -- ignore FreeDV/rigctl until switched back to Auto
         if mode:
+            # A rig in a data mode (e.g. USB-D, FreeDV's default) reports
+            # PKTUSB/PKTLSB: the same sideband as USB/LSB for everything here
+            # (the passband side, Rev and the Kiwi's demod)
+            if mode.lower() in ('pktusb', 'pktlsb'):
+                mode = mode.lower()[3:]
             # The passband shape comes from the Mode combo's Auto-side
             # selection (self._auto_mode -- tracked separately from Manual's
             # own self._manual_mode, see _on_mode_change) rather than
