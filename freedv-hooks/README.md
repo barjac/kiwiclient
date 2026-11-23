@@ -25,7 +25,10 @@ and a `git pull` here then updates them.
   radio's RX node (whatever the radio's `links` file feeds into
   `FDV_RX_in`, normally `radio-rx:capture_MONO`) and reads the headset from
   the same file, so `panadapter.conf` needs no sound device names. Its
-  output goes to `kiwipanadapter.log` in the radio's folder. The Auto
+  output is added to `kiwipanadapter.log` in the radio's folder, under a
+  dated header for each start (past about 1 MB the old log moves to
+  `kiwipanadapter.log.1`). A panadapter still running is closed first,
+  the same way as its close button. The Auto
   passband preset follows the FreeDV build: FDV2 for a RADE V2 build, FDV1
   otherwise (needs freedv-rade-setup from 17 Oct 2026 or later, whose start
   script sets `FREEDV_RADE`; with an older one the saved choice is used).
@@ -35,6 +38,18 @@ and a `git pull` here then updates them.
   script names FreeDV's settings file in `FREEDV_CONF`). When FreeDV drives
   the radio itself, `panadapter.conf`'s `rigctl_host`/`rigctl_port` are used.
 - `after-freedv` stops it.
+- `restart-panadapter` restarts the panadapter while FreeDV is running,
+  with the settings the start script gave it: it reads `FREEDV_CONF` and
+  `FREEDV_RADE` from the running FreeDV and runs the radio's
+  `hooks/before-freedv` again. It isn't linked into the hooks folder. For a
+  "Restart panadapter" icon on the desktop and in the menu, run once:
+
+      ~/GIT/kiwiclient/freedv-hooks/restart-panadapter --install-icon
+
+  Start the panadapter this way rather than running `kiwipanadapter.py`
+  by hand: a hand start doesn't get the radio's RX node, so its RX/SDR
+  switch can't select RX unless `panadapter.conf` names that node
+  (`radio_capture_device radio-rx:capture_MONO`).
 - `env` runs FreeDV under X11 (`GDK_BACKEND=x11`): the panadapter finds the
   Reporter window (`snap_below_title`) with X11 tools, which can't see a
   native Wayland window. Needs freedv-rade-setup from 12 Oct 2026 or later

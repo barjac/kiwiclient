@@ -26,13 +26,39 @@ if ! pactl list sinks short | grep -qw FDV_PAN; then
         sink_properties="media.role=phone session.suspend-timeout-seconds=9999" >/dev/null
 fi
 
-# An instance left over from an unclean exit. pgrep -f: the name is longer
-# than the 15 characters pgrep -x sees.
-old=$(pgrep -f "kiwipanadapter\.py")
+# The log is kept across starts, so a problem can still be looked at after
+# a restart. Each start gets a dated header; past about 1 MB the old log
+# moves to kiwipanadapter.log.1. The hook's own messages go there too.
+LOG="$RADIO_DIR/kiwipanadapter.log"
+if [[ -f $LOG ]] && (( $(stat -c %s "$LOG") > 1000000 )); then
+    mv -f "$LOG" "$LOG.1"
+fi
+printf '\n===== %s  %s  (%s, RADE %s) =====\n' "$(date '+%F %T')" \
+    "${PANADAPTER_START_REASON:-started with FreeDV}" \
+    "$(basename "${FREEDV_CONF:-unknown}")" "${FREEDV_RADE:-?}" >> "$LOG"
+say() { echo "$*"; echo "$*" >> "$LOG"; }
+
+# An instance still running: left over from an unclean exit, or the one
+# restart-panadapter is replacing. pgrep -f: the name is longer than the 15
+# characters pgrep -x sees. SIGTERM closes it the same way as its close
+# button (saving its window and band settings). Wait for it to go: the new
+# one exits at once ("another instance is already running") while the old
+# one still holds panadapter.conf's lock.
+old=$(pgrep -u "$USER" -f "kiwipanadapter\.py")
 if [[ -n $old ]]; then
-    echo "Stopping a panadapter left running: $old"
+    say "Stopping the running panadapter: $old"
     kill $old 2>/dev/null
-    sleep 0.2
+    for ((i = 0; i < 50; i++)); do
+        pgrep -u "$USER" -f "kiwipanadapter\.py" >/dev/null || break
+        sleep 0.1
+    done
+    if old=$(pgrep -u "$USER" -f "kiwipanadapter\.py"); then
+        say "Panadapter didn't close within 5 s, killing it: $old"
+        kill -9 $old 2>/dev/null
+        sleep 0.2
+    else
+        say "It closed after $((i / 10)).$((i % 10)) s"
+    fi
 fi
 
 # The radio's RX node is whatever the links file feeds into FDV_RX_in
@@ -64,8 +90,8 @@ if [[ -f ${FREEDV_CONF:-} ]]; then
     fi
 fi
 
-echo "Starting panadapter"
+say "Starting panadapter"
 # 9>&- : don't hold the start script's lock (see freedv-rade-setup)
 FREEDV_LINKS="$LINKS" GDK_BACKEND=x11 nohup "$KIWI_DIR/kiwipanadapter.py" "${args[@]}" \
-    > "$RADIO_DIR/kiwipanadapter.log" 2>&1 < /dev/null 9>&- &
+    >> "$LOG" 2>&1 < /dev/null 9>&- &
 echo $! > "$PIDFILE"

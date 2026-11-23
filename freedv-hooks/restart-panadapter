@@ -1,0 +1,90 @@
+#!/bin/bash
+# Restart kiwipanadapter while FreeDV is running, with the same settings
+# the radio's start script gave it (radio RX node, RADE mode, rig control).
+#
+#   restart-panadapter                 restart it
+#   restart-panadapter --install-icon  put a "Restart panadapter" icon on the
+#                                      desktop and in the menu
+#
+# FreeDV started by a freedv-rade-setup start script carries FREEDV_CONF (its
+# settings file, in the radio's folder) and FREEDV_RADE in its environment.
+# They are read from the running FreeDV and the radio's own
+# hooks/before-freedv is run again: it closes the running panadapter the same
+# way as its close button, then starts a new one. The log
+# (kiwipanadapter.log in the radio's folder) is appended to, not replaced.
+
+SELF="$(readlink -f "$0")"
+
+# Shown in a window when run from the icon (no terminal), else on stderr.
+fail() {
+    if [[ ! -t 2 ]] && command -v zenity >/dev/null; then
+        zenity --error --title="Restart panadapter" --width=400 --text="$1" 2>/dev/null
+    else
+        echo "restart-panadapter: $1" >&2
+    fi
+    exit 1
+}
+
+install_icon() {
+    local name=kiwipanadapter-restart.desktop dir tmp
+    for dir in "$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")" \
+               "${XDG_DATA_HOME:-$HOME/.local/share}/applications"; do
+        mkdir -p "$dir" || continue
+        # written under a hidden name, then renamed into place in one step:
+        # a desktop that reads a half-written icon file may not look again
+        tmp=$(mktemp "$dir/.kiwipanadapter-restart.XXXXXX") || continue
+        cat > "$tmp" <<EOF
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Restart panadapter
+Comment=Restart kiwipanadapter with FreeDV's settings, while FreeDV is running
+Exec=$SELF
+Icon=view-refresh
+Terminal=false
+Categories=AudioVideo;Audio;HamRadio;
+EOF
+        chmod 755 "$tmp"
+        mv -f "$tmp" "$dir/$name"
+        gio set "$dir/$name" metadata::trusted true 2>/dev/null
+        echo "Installed $dir/$name"
+    done
+}
+
+[[ $1 == --install-icon ]] && { install_icon; exit; }
+
+# The running FreeDV: the process whose environment has FREEDV_CONF
+conf="" rade=""
+for pid in $(pgrep -u "$USER" -f "freedv -f "); do
+    env=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null) || continue
+    c=$(sed -n 's/^FREEDV_CONF=//p' <<< "$env")
+    [[ -n $c ]] || continue
+    conf=$c
+    rade=$(sed -n 's/^FREEDV_RADE=//p' <<< "$env")
+    break
+done
+[[ -n $conf ]] || fail "FreeDV isn't running (started from a radio's icon).
+Start FreeDV first: the panadapter is started with FreeDV's settings."
+
+radio_dir=$(dirname "$conf")
+hook="$radio_dir/hooks/before-freedv"
+[[ -x $hook ]] || fail "$hook not found.
+The panadapter isn't set up to start with FreeDV for this radio
+(see freedv-hooks/README.md)."
+
+# Run through the radio's hooks link, as the start script does: the hook
+# finds the radio's folder from its own path.
+out=$(FREEDV_CONF="$conf" FREEDV_RADE="$rade" \
+      PANADAPTER_START_REASON="restarted by restart-panadapter" "$hook" 2>&1) \
+    || fail "before-freedv failed:
+$out"
+
+# Still running a few seconds later? If not, say why (end of its log).
+sleep 3
+pidfile="${XDG_RUNTIME_DIR:-/tmp}/kiwipanadapter.pid"
+if ! kill -0 "$(cat "$pidfile" 2>/dev/null)" 2>/dev/null; then
+    fail "The panadapter stopped straight after starting. End of $radio_dir/kiwipanadapter.log:
+$(tail -n 8 "$radio_dir/kiwipanadapter.log")"
+fi
+[[ -t 1 ]] && echo "$out"
+exit 0
