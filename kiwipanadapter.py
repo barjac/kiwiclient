@@ -62,7 +62,7 @@ DEFAULT_WINDOW_HEIGHT = 300
 WF_CAL = -13           # typical Kiwi waterfall calibration offset, dB
 MAX_RECONNECT_RETRIES = 5     # per-side auto-retry cap when a connection dies unexpectedly (see _poll_reconnect)
 RECONNECT_RETRY_DELAY_SEC = 2.0
-RECONNECT_HEALTHY_RESET_SEC = 3.0  # a stream up this long counts as recovered -- resets the retry counter
+RECONNECT_HEALTHY_RESET_SEC = 3.0  # data arriving this long counts as recovered -- resets the retry counter
                                     # (some Kiwis/proxies cleanly kick a mimic_browser connection every ~10s
                                     # regardless; without this, that alone exhausts MAX_RECONNECT_RETRIES and
                                     # the app gives up for good even though every individual reconnect works)
@@ -2074,6 +2074,10 @@ class PanadapterApp:
         self._reconnect_retry_count = 0
         self._reconnect_after_id = None
         self._stream_start_ts = None
+        # When data started arriving on the current connection (status
+        # Connected/No coverage), None while connecting/retrying -- what the
+        # retry counter's "recovered" reset in _poll_reconnect goes by.
+        self._data_since = None
         self._stopped = False
         # Set first thing in _on_close, before destroy() -- guards every
         # self-rescheduling after() loop below against firing again (and
@@ -2656,6 +2660,11 @@ class PanadapterApp:
             self._is_connected = True
         elif text not in ('Disconnecting',):
             self._is_connected = False
+        if text in ('Connected', 'No coverage'):
+            if self._data_since is None:
+                self._data_since = time.time()
+        elif text not in ('Disconnecting',):
+            self._data_since = None
 
     def _show_status(self):
         if self._status_msg is not None and time.time() < self._status_msg_until:
@@ -2843,10 +2852,17 @@ class PanadapterApp:
                 if reason is None:
                     reason = 'No data' if (wf_stale or audio_stale) else 'Dropped'
                 self._schedule_reconnect(reason)
-            elif (self._reconnect_retry_count > 0 and self._stream_start_ts is not None
-                  and time.time() - self._stream_start_ts >= RECONNECT_HEALTHY_RESET_SEC):
-                logging.info('connection to %s has been up %.0fs, resetting retry counter',
-                             self._active_sdr['name'], time.time() - self._stream_start_ts)
+            # Recovered only once data has actually been arriving for a
+            # while -- not merely RECONNECT_HEALTHY_RESET_SEC after an
+            # attempt started. A Kiwi that's offline fails inside the worker,
+            # which retries by itself, so the socket never shows as closed and
+            # the failure is only caught by the no-data timeout above; timing
+            # from the attempt's start reset the counter in between every
+            # time, showing "Error 1/5" forever and never giving up.
+            elif (self._reconnect_retry_count > 0 and self._data_since is not None
+                  and time.time() - self._data_since >= RECONNECT_HEALTHY_RESET_SEC):
+                logging.info('connection to %s has delivered data for %.0fs, resetting retry counter',
+                             self._active_sdr['name'], time.time() - self._data_since)
                 self._reconnect_retry_count = 0
         self._root.after(1000, self._poll_reconnect)
 
