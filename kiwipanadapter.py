@@ -2079,6 +2079,9 @@ class PanadapterApp:
         # retry counter's "recovered" reset in _poll_reconnect goes by.
         self._data_since = None
         self._stopped = False
+        # Stopped by _give_up_reconnect rather than by the user's Stop: then
+        # picking an SDR connects to it at once (see _on_sdr_change).
+        self._gave_up = False
         # Set first thing in _on_close, before destroy() -- guards every
         # self-rescheduling after() loop below against firing again (and
         # touching now-destroyed widgets) once shutdown has started.
@@ -2933,6 +2936,7 @@ class PanadapterApp:
         self._stop_stream()
         self._active_sdr = None
         self._stopped = True
+        self._gave_up = True
         self._reset_display_state()
         self._redraw()
         self._freq_var.set('-- kHz')
@@ -2970,8 +2974,11 @@ class PanadapterApp:
             save_config_value(self._options.config, 'last_sdr', entry['name'])
         except Exception as e:
             logging.debug('failed to save last_sdr: %s', e)
-        if self._stopped:
+        if self._stopped and not self._gave_up:
             return   # just remember the selection -- Start will connect to it
+        # After automatic retry gave up, picking an SDR connects to it at
+        # once, as the give-up message says (pressing Play still works too):
+        # the user didn't choose to stop, the last SDR just didn't answer.
         # The combobox already shows the newly-picked name the instant it's
         # selected (that's just how Combobox works) -- hold the display back
         # on the still-active SDR while actually disconnecting from it, and
@@ -3000,6 +3007,10 @@ class PanadapterApp:
         self._sdr_combo.selection_clear()
         self._start_stream(entry)
         self._active_sdr = entry
+        if self._stopped:
+            self._stopped = False
+            self._gave_up = False
+            self._stop_btn_var.set('⏸')
 
     def _apply_control_bar_theme(self):
         """Re-check the desktop's light/dark setting and re-tint the control
@@ -3037,6 +3048,7 @@ class PanadapterApp:
             self._start_stream(entry)
             self._active_sdr = entry
             self._stopped = False
+            self._gave_up = False
             self._stop_btn_var.set('⏸')
         else:
             self._set_status('Disconnecting' if getattr(self, '_is_connected', False) else 'Stopping')
