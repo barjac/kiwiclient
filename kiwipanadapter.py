@@ -2534,7 +2534,7 @@ class PanadapterApp:
         self._smeter_canvas = tk.Canvas(meter, height=20, highlightthickness=0, bg='black')
         self._smeter_canvas.pack(side='left', fill='x', expand=True, padx=4)
 
-        self._freqaxis_canvas = tk.Canvas(self._root, height=20, highlightthickness=0, bg='black')
+        self._freqaxis_canvas = tk.Canvas(self._root, height=22, highlightthickness=0, bg='black')
         self._freqaxis_canvas.pack(side='top', fill='x')
 
         self._canvas = tk.Canvas(self._root, highlightthickness=0, bg='black')
@@ -3856,7 +3856,7 @@ class PanadapterApp:
         for f in tick_positions(start_khz, stop_khz, major_khz):
             x = int((f - start_khz) / span * w)
             c.create_line(x, h, x, h - 6, fill='#a0a0a0', width=2)
-            c.create_text(x, h - 7, text=label_fmt % f, fill='white', anchor='s', font=('TkFixedFont', 7))
+            c.create_text(x, h - 7, text=label_fmt % f, fill='white', anchor='s', font=('TkFixedFont', 9, 'bold'))
 
         if marker_freq is not None and start_khz <= marker_freq <= stop_khz:
             x = int((marker_freq - start_khz) / span * w)
