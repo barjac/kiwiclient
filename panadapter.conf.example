@@ -39,6 +39,11 @@ auto_mode_by_band  true
 # actually wanted.
 reverse_sideband  false
 
+# Show the signal's centre frequency (dial +1500Hz on USB, -1500Hz on LSB) in
+# the readout, to match a FreeDV that shows centre frequencies (freedv-gui PR
+# 1410). The waterfall is centred on the signal either way.
+centre_freq_readout  false
+
 # Remove this window's titlebar (saves vertical space) -- also drops it from
 # the taskbar/Alt+Tab and disables WM dragging entirely. Implied by
 # snap_below_title below whenever that's set.

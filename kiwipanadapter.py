@@ -67,6 +67,11 @@ RECONNECT_HEALTHY_RESET_SEC = 3.0  # data arriving this long counts as recovered
                                     # regardless; without this, that alone exhausts MAX_RECONNECT_RETRIES and
                                     # the app gives up for good even though every individual reconnect works)
 THEME_POLL_MS = 5000  # how often to re-check the desktop's light/dark setting
+# FreeDV's signal centre sits this far above the dial on USB (below on LSB):
+# the waterfall centres there rather than on the dial (the suppressed
+# carrier), and centre_freq_readout shows that frequency, as FreeDV does
+# with centre frequencies (freedv-gui PR 1410).
+CENTRE_OFFSET_HZ = 1500
 RIG_STALE_TIMEOUT_SEC = 5.0  # how long without a successful rigctl poll (Auto mode) before the
                               # frequency readout switches to "No rig data" -- RigctlPoller's own
                               # connect/read failures only ever log at debug level, so without this
@@ -386,6 +391,7 @@ CONFIG_SCHEMA = {
     'ifreq': float,
     'auto_mode_by_band': parse_bool,
     'reverse_sideband': parse_bool,
+    'centre_freq_readout': parse_bool,
     'hide_titlebar': parse_bool,
     'snap_below_title': str,
     'snap_bottom_margin_px': int,
@@ -605,6 +611,9 @@ def load_config(path):
             f.write("# same band-convention lookup) -- an escape hatch for the rare occasion the\n")
             f.write("# conventional sideband isn't what's wanted.\n")
             f.write("reverse_sideband  false\n")
+            f.write("# Show the signal's centre frequency (dial +1500Hz on USB, -1500Hz on LSB)\n")
+            f.write("# in the readout, to match a FreeDV that shows centre frequencies.\n")
+            f.write("centre_freq_readout  false\n")
             f.write("# Remove this window's titlebar (saves vertical space, needs python-xlib) --\n")
             f.write("# stays fully window-manager-managed, just has no titlebar left to drag by.\n")
             f.write("# Implied by snap_below_title below whenever that's set.\n")
@@ -2171,6 +2180,12 @@ class PanadapterApp:
         # (Manual) and _on_rigctl_mode (Auto), purely to draw the yellow
         # passband indicator; never fed back into any retune logic.
         self._pb_lowcut_hz = None
+        # Demod sideband the passband was last set for ('usb'/'lsb'/'am'),
+        # and the offset the waterfall was last tuned with for it (see
+        # _wf_tune_freq): rows are centred on dial + that, not the dial.
+        self._pb_mode = None
+        self._wf_offset_khz = 0.0
+        self._centre_freq_readout = options.centre_freq_readout
         self._pb_highcut_hz = None
 
         if self._manual:
@@ -2737,7 +2752,7 @@ class PanadapterApp:
             # Audio channel intentionally skipped for this SDR (e.g.
             # Weston's still-unexplained ~10s audio-channel disconnect,
             # investigation parked) -- waterfall only, no pairing needed.
-            self._start_wf_connection(sdr_entry, freq, mimic_browser)
+            self._start_wf_connection(sdr_entry, self._wf_tune_freq(dial_freq), mimic_browser)
         elif mimic_browser:
             # A real browser always opens its SND connection before its W/F
             # one (confirmed via packet capture, 2026-07-30: SND SYN then
@@ -2755,9 +2770,9 @@ class PanadapterApp:
             shared_ts = int(time.time() + os.getpid()) & 0xffffffff
             self._start_audio_connection(sdr_entry, freq, mimic_browser, ws_timestamp=shared_ts)
             time.sleep(0.25)
-            self._start_wf_connection(sdr_entry, freq, mimic_browser, ws_timestamp=shared_ts)
+            self._start_wf_connection(sdr_entry, self._wf_tune_freq(dial_freq), mimic_browser, ws_timestamp=shared_ts)
         else:
-            self._start_wf_connection(sdr_entry, freq, mimic_browser)
+            self._start_wf_connection(sdr_entry, self._wf_tune_freq(dial_freq), mimic_browser)
             self._start_audio_connection(sdr_entry, freq, mimic_browser)
 
         # Re-sync the freshly created streams to whatever self._current_freq_khz
@@ -2778,7 +2793,7 @@ class PanadapterApp:
                 freq_now = self._current_freq_khz
             if freq_now is not None:
                 if self._wf_stream is not None:
-                    self._wf_stream.retune(self._sdr_tune_freq(freq_now))
+                    self._wf_stream.retune(self._wf_tune_freq(freq_now))
                 if self._audio_stream is not None:
                     self._audio_stream.retune(self._sdr_tune_freq(freq_now))
 
@@ -3311,6 +3326,36 @@ class PanadapterApp:
         kiwipanadapter believes it's tuned to."""
         return dial_freq_khz + self._sdr_freq_offset_hz / 1000.0
 
+    def _signal_offset_hz(self):
+        """Where the signal centre sits relative to the dial for the current
+        demod sideband: CENTRE_OFFSET_HZ above it on USB, below on LSB, 0 for
+        anything else (AM, or no mode known yet)."""
+        mode = (self._pb_mode or '').lower()
+        if mode == 'usb':
+            return CENTRE_OFFSET_HZ
+        if mode == 'lsb':
+            return -CENTRE_OFFSET_HZ
+        return 0
+
+    def _wf_tune_freq(self, dial_freq_khz):
+        """What the waterfall stream is tuned to: the SDR frequency plus the
+        signal offset, so the view is centred on the signal rather than the
+        dial. Only the waterfall: audio, S-meter, marker and passband all
+        stay on the dial (each row's centre has _wf_offset_khz taken off)."""
+        self._wf_offset_khz = self._signal_offset_hz() / 1000.0
+        return self._sdr_tune_freq(dial_freq_khz) + self._wf_offset_khz
+
+    def _set_pb_mode(self, mode):
+        """Record the demod sideband, re-centring the waterfall when it
+        changes the signal offset (mode change, Rev, band-convention flip)."""
+        self._pb_mode = mode
+        if self._wf_stream is None or self._signal_offset_hz() / 1000.0 == self._wf_offset_khz:
+            return
+        with self._freq_lock:
+            current_freq = self._current_freq_khz
+        if current_freq is not None:
+            self._wf_stream.retune(self._wf_tune_freq(current_freq))
+
     def _update_fine_tune_style(self):
         """Each arrow goes amber only when the trim sits on its own side of
         zero (► for >0, ◄ for <0) -- so the amber button also points which
@@ -3331,7 +3376,7 @@ class PanadapterApp:
             current_freq = self._current_freq_khz
         if current_freq is not None:
             if self._wf_stream is not None:
-                self._wf_stream.retune(self._sdr_tune_freq(current_freq))
+                self._wf_stream.retune(self._wf_tune_freq(current_freq))
             if self._audio_stream is not None:
                 self._audio_stream.retune(self._sdr_tune_freq(current_freq))
 
@@ -3347,7 +3392,7 @@ class PanadapterApp:
             self._current_freq_khz = freq_khz
         if changed:
             if self._wf_stream is not None:
-                self._wf_stream.retune(self._sdr_tune_freq(freq_khz))
+                self._wf_stream.retune(self._wf_tune_freq(freq_khz))
             if self._audio_stream is not None:
                 self._audio_stream.retune(self._sdr_tune_freq(freq_khz))
 
@@ -3390,6 +3435,7 @@ class PanadapterApp:
             elif self._reverse_sideband and mode.lower() in ('usb', 'lsb'):
                 mode = 'lsb' if mode.lower() == 'usb' else 'usb'
             lowcut_hz, highcut_hz = self._compute_bw_passband(mode, self._auto_mode)
+            self._set_pb_mode(mode)
             self._pb_lowcut_hz = lowcut_hz
             self._pb_highcut_hz = highcut_hz
             if self._audio_stream is not None:
@@ -3412,7 +3458,7 @@ class PanadapterApp:
         with self._freq_lock:
             self._current_freq_khz = freq_khz
         if self._wf_stream is not None:
-            self._wf_stream.retune(self._sdr_tune_freq(freq_khz))
+            self._wf_stream.retune(self._wf_tune_freq(freq_khz))
         if self._audio_stream is not None:
             self._audio_stream.retune(self._sdr_tune_freq(freq_khz))
 
@@ -3457,6 +3503,7 @@ class PanadapterApp:
             return
         demod = self._effective_demod(self._manual_mode, self._manual_band)
         lowcut_hz, highcut_hz = self._compute_bw_passband(demod, self._manual_mode)
+        self._set_pb_mode(demod)
         self._pb_lowcut_hz = lowcut_hz
         self._pb_highcut_hz = highcut_hz
         self._audio_stream.set_manual_passband(demod, lowcut_hz, highcut_hz)
@@ -3481,7 +3528,11 @@ class PanadapterApp:
 
         if latest is not None:
             self._set_status('Connected')
-            self._freq_var.set('%.3f kHz' % latest['center'])
+            dial_khz = latest['center'] - self._wf_offset_khz
+            if self._centre_freq_readout:
+                self._freq_var.set('Centre %.3f kHz' % (dial_khz + self._signal_offset_hz() / 1000.0))
+            else:
+                self._freq_var.set('%.3f kHz' % dial_khz)
             self._ingest_row(latest)
             self._redraw_new_row()
             self._redraw_overlays()
@@ -3531,7 +3582,7 @@ class PanadapterApp:
         self._last_start = row['start']
         self._last_stop = row['stop']
 
-        center_khz = row['center']
+        center_khz = row['center'] - self._wf_offset_khz   # the dial, see _wf_tune_freq
         n_bins = len(row['dbm'])
         span_khz = row['stop'] - row['start']
 
@@ -3762,7 +3813,8 @@ class PanadapterApp:
         if self._drag_freq_khz is None or self._last_start is None:
             return
         span = self._last_stop - self._last_start
-        self._draw_freq_axis(self._drag_freq_khz - span / 2, self._drag_freq_khz + span / 2,
+        view_khz = self._drag_freq_khz + self._wf_offset_khz   # centred on the signal, see _wf_tune_freq
+        self._draw_freq_axis(view_khz - span / 2, view_khz + span / 2,
                               marker_freq=self._drag_freq_khz, marker_color='red')
 
     def _draw_freq_axis(self, start_khz, stop_khz, marker_freq=None, marker_color='#ff00ff'):
@@ -3887,8 +3939,9 @@ class PanadapterApp:
                 # consistent -- overwritten for real a moment later once
                 # LiveWFStream's own _process_waterfall_samples reports the
                 # genuine new start/stop.
-                self._last_start = final_freq - span / 2
-                self._last_stop = final_freq + span / 2
+                view_khz = final_freq + self._wf_offset_khz
+                self._last_start = view_khz - span / 2
+                self._last_stop = view_khz + span / 2
             # Dragging can easily land well outside self._manual_band's own
             # range (e.g. at a wide Span) -- keep Band in sync with reality
             # rather than letting it silently drift stale, which would then
@@ -3985,6 +4038,11 @@ def parse_args():
                     help='flip the band-convention LSB/USB choice used by every SSB-family Mode '
                          'entry, in both Auto and Manual -- an escape hatch for the rare case the '
                          'conventional sideband isn\'t what\'s wanted (config: reverse_sideband, default false)')
+    p.add_argument('--centre-freq-readout', dest='centre_freq_readout', action='store_true',
+                    default=cfg.get('centre_freq_readout', False),
+                    help='show the signal\'s centre frequency (dial +1500Hz on USB, -1500Hz on LSB) '
+                         'in the readout, to match a FreeDV that shows centre frequencies '
+                         '(config: centre_freq_readout, default false)')
     p.add_argument('--hide-titlebar', dest='hide_titlebar', action='store_true',
                     default=cfg.get('hide_titlebar', False),
                     help='remove this window\'s titlebar/border (via _MOTIF_WM_HINTS, needs '
