@@ -311,6 +311,7 @@ def band_for_freq(freq_khz):
 # _on_rigctl_mode) -- it's no longer locked to a fixed hardcoded shape.
 MODE_NAMES = ['FDV1', 'FDV2', 'SSB', 'SSBN', 'SSBW', 'AM', 'AMN', 'AMW', 'CW']
 MODE_AM_NAMES = {'AM', 'AMN', 'AMW'}
+MODE_FREEDV_NAMES = {'FDV1', 'FDV2'}   # only these get the centre offset, see _signal_offset_hz
 BW_DEFAULT_HZ = {
     'FDV1': (1500.0, 1600.0),
     'FDV2': (1500.0, 1000.0),
@@ -3328,8 +3329,12 @@ class PanadapterApp:
 
     def _signal_offset_hz(self):
         """Where the signal centre sits relative to the dial for the current
-        demod sideband: CENTRE_OFFSET_HZ above it on USB, below on LSB, 0 for
-        anything else (AM, or no mode known yet)."""
+        demod sideband: CENTRE_OFFSET_HZ above it on USB, below on LSB, but
+        only for a FreeDV Mode selection (FDV1/FDV2). 0 for anything else
+        (SSB/CW/AM, or no mode known yet): those stay on the dial."""
+        mode_name = self._manual_mode if self._manual else self._auto_mode
+        if mode_name not in MODE_FREEDV_NAMES:
+            return 0
         mode = (self._pb_mode or '').lower()
         if mode == 'usb':
             return CENTRE_OFFSET_HZ
@@ -3529,7 +3534,7 @@ class PanadapterApp:
         if latest is not None:
             self._set_status('Connected')
             dial_khz = latest['center'] - self._wf_offset_khz
-            if self._centre_freq_readout:
+            if self._centre_freq_readout and self._signal_offset_hz():
                 self._freq_var.set('Centre %.3f kHz' % (dial_khz + self._signal_offset_hz() / 1000.0))
             else:
                 self._freq_var.set('%.3f kHz' % dial_khz)
