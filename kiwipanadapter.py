@@ -68,8 +68,8 @@ RECONNECT_HEALTHY_RESET_SEC = 3.0  # data arriving this long counts as recovered
                                     # the app gives up for good even though every individual reconnect works)
 THEME_POLL_MS = 5000  # how often to re-check the desktop's light/dark setting
 # FreeDV's signal centre sits this far above the dial on USB (below on LSB):
-# the waterfall centres there rather than on the dial (the suppressed
-# carrier), and centre_freq_readout shows that frequency, as FreeDV does
+# the waterfall and its centre marker sit there rather than on the dial (the
+# suppressed carrier), and centre_freq_readout shows that frequency, as FreeDV does
 # with centre frequencies (freedv-gui PR 1410).
 CENTRE_OFFSET_HZ = 1500
 RIG_STALE_TIMEOUT_SEC = 5.0  # how long without a successful rigctl poll (Auto mode) before the
@@ -3340,7 +3340,7 @@ class PanadapterApp:
     def _wf_tune_freq(self, dial_freq_khz):
         """What the waterfall stream is tuned to: the SDR frequency plus the
         signal offset, so the view is centred on the signal rather than the
-        dial. Only the waterfall: audio, S-meter, marker and passband all
+        dial. Only the waterfall and its marker: audio, S-meter and passband all
         stay on the dial (each row's centre has _wf_offset_khz taken off)."""
         self._wf_offset_khz = self._signal_offset_hz() / 1000.0
         return self._sdr_tune_freq(dial_freq_khz) + self._wf_offset_khz
@@ -3837,7 +3837,8 @@ class PanadapterApp:
             with self._freq_lock:
                 marker_freq = self._current_freq_khz
         # Redrawn each row before, though it rarely changes (~5% of a Pi 4 core)
-        key = (start_khz, stop_khz, w, h, marker_freq, marker_color, self._pb_lowcut_hz, self._pb_highcut_hz)
+        key = (start_khz, stop_khz, w, h, marker_freq, marker_color, self._pb_lowcut_hz, self._pb_highcut_hz,
+               self._wf_offset_khz)
         if key == self._freq_axis_key:
             return
         self._freq_axis_key = key
@@ -3858,8 +3859,12 @@ class PanadapterApp:
             c.create_line(x, h, x, h - 6, fill='#a0a0a0', width=2)
             c.create_text(x, h - 7, text=label_fmt % f, fill='white', anchor='s', font=('TkFixedFont', 9, 'bold'))
 
-        if marker_freq is not None and start_khz <= marker_freq <= stop_khz:
-            x = int((marker_freq - start_khz) / span * w)
+        # The marker sits on the signal centre (dial + _wf_offset_khz, the
+        # middle of the view), not the dial: marker_freq stays the dial
+        # because the passband below is relative to it.
+        centre_khz = marker_freq + self._wf_offset_khz if marker_freq is not None else None
+        if centre_khz is not None and start_khz <= centre_khz <= stop_khz:
+            x = int((centre_khz - start_khz) / span * w)
             c.create_line(x, 0, x, h, fill=marker_color, width=2)
 
         # Passband indicator: a thin yellow line just above the waterfall's
