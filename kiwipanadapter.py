@@ -3946,18 +3946,18 @@ class PanadapterApp:
             c.create_text(x, major_top - 1, text=text, fill='white', anchor='s', font=self._axis_font)
             last_right = x + half
 
-        # Band limits: a cyan bar over each allocated segment in view, with
+        # Band limits: a green ("go") bar over each allocated segment in view, with
         # an upright tick at each edge so the gap between two neighbouring
         # segments (UK 60m) is easy to see.
         for lo, hi, _label in self._band_plan:
             if hi < start_khz or lo > stop_khz:
                 continue
             x0, x1 = max(0, to_x(lo)), min(w, to_x(hi))
-            c.create_line(x0, band_y, x1, band_y, fill='#00d0ff', width=3)
+            c.create_line(x0, band_y, x1, band_y, fill='#00e000', width=3)
             for edge in (lo, hi):
                 if start_khz <= edge <= stop_khz:
                     xe = to_x(edge)
-                    c.create_line(xe, band_y - 5, xe, band_y + 4, fill='#00d0ff', width=2)
+                    c.create_line(xe, band_y - 5, xe, band_y + 4, fill='#00e000', width=2)
 
         # The marker sits on the signal centre (dial + _wf_offset_khz, the
         # middle of the view), not the dial: marker_freq stays the dial
