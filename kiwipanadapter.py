@@ -2589,12 +2589,17 @@ class PanadapterApp:
         # reading.
         meter = ttk.Frame(self._root)
         meter.pack(side='top', fill='x', padx=4, pady=(0, 2))
-        ttk.Label(meter, text='S:').pack(side='left')
+        # Bold, as the scale labels on the meter itself (kept on self: a Font
+        # deletes its Tk font when it is garbage-collected)
+        self._meter_font = tkfont.nametofont('TkDefaultFont').copy()
+        self._meter_font.configure(weight='bold')
+        ttk.Label(meter, text='S:', font=self._meter_font).pack(side='left')
         self._dbm_var = tk.StringVar(value='-- dBm')
         # Fixed width so the S-meter canvas next to it (fill='x', expand=True)
         # doesn't resize when the dBm text's digit count changes (e.g. -99 -> -100).
-        ttk.Label(meter, textvariable=self._dbm_var, width=8, anchor='e').pack(side='right', padx=8)
-        self._smeter_canvas = tk.Canvas(meter, height=20, highlightthickness=0, bg='black')
+        ttk.Label(meter, textvariable=self._dbm_var, width=8, anchor='e', font=self._meter_font).pack(side='right', padx=8)
+        self._smeter_canvas = tk.Canvas(meter, height=22, highlightthickness=0, bg='black')
+        self._smeter_font = tkfont.Font(font=('TkFixedFont', 9, 'bold'))
         self._smeter_canvas.pack(side='left', fill='x', expand=True, padx=4)
 
         # Room for the digits, two band-limits lines and the passband line
@@ -4103,7 +4108,7 @@ class PanadapterApp:
         for label, ref_dbm in s_points + plus_points:
             x = int(max(0.0, min(1.0, (ref_dbm - self._smeter_mindb) / (self._smeter_maxdb - self._smeter_mindb))) * w_total)
             c.create_line(x, 0, x, bar_top, fill='#808080')
-            c.create_text(x + 2, 0, text=label, fill='white', anchor='n', font=('TkFixedFont', 7))
+            c.create_text(x + 2, 0, text=label, fill='white', anchor='n', font=self._smeter_font)
 
     def _on_close(self):
         # Stops _poll_queue/_apply_control_bar_theme/_poll_reconnect/
