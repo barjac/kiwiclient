@@ -1,7 +1,7 @@
 # Band limits drawn above the passband line in kiwipanadapter.
 # 'start_kHz stop_kHz label [info]' per line, '#' comments. Segments with the
-# same label are one band: the passband line turns red when it's in that band
-# but not wholly inside one segment. A trailing 'info' marks a segment shown
+# same label are one band: the passband line turns red when it's in or within
+# 100 kHz of that band but not wholly inside one segment. A trailing 'info' marks a segment shown
 # for information only: a blue line on the row above, never checked.
 #
 # UK 60m (Ofcom, Full licence only, secondary): 11 segments

@@ -993,11 +993,19 @@ def load_band_plan(path):
     return plan
 
 
+# How far beyond a planned band's outermost segment edges the passband is
+# still checked against it, so just outside the band shows red too
+# (between segments always did). Further away, e.g. on a band not in the
+# plan, there is nothing to check against.
+BAND_PLAN_MARGIN_KHZ = 100.0
+
+
 def passband_in_plan(plan, lo_khz, hi_khz):
-    """False only when the passband touches a planned band (the span from its
-    lowest segment start to its highest segment stop) without lying wholly
-    inside one of that band's segments. Away from every planned band there's
-    nothing to check against, so it's True. 'info' segments are ignored."""
+    """False when the passband is near a planned band (its lowest segment
+    start to its highest segment stop, widened by BAND_PLAN_MARGIN_KHZ each
+    side) without lying wholly inside one of that band's segments. Further
+    from every planned band there's nothing to check against, so it's True.
+    'info' segments are ignored."""
     bands = {}
     for lo, hi, label, info in plan:
         if info:
@@ -1007,7 +1015,7 @@ def passband_in_plan(plan, lo_khz, hi_khz):
         b[1] = max(b[1], hi)
         b[2].append((lo, hi))
     for band_lo, band_hi, segments in bands.values():
-        if hi_khz < band_lo or lo_khz > band_hi:
+        if hi_khz < band_lo - BAND_PLAN_MARGIN_KHZ or lo_khz > band_hi + BAND_PLAN_MARGIN_KHZ:
             continue
         if not any(lo <= lo_khz and hi_khz <= hi for lo, hi in segments):
             return False
