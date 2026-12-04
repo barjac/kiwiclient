@@ -44,6 +44,12 @@ reverse_sideband  false
 # 1410). The waterfall is centred on the signal either way.
 centre_freq_readout  false
 
+# Band limits drawn above the passband line, from a file of 'start_kHz
+# stop_kHz label' lines (relative to this folder). Ships with the UK 60m
+# segments. The passband line turns red when it is in a listed band but not
+# wholly inside one segment. 'none' turns the limits line off.
+# band_plan  band_plan.txt
+
 # Remove this window's titlebar (saves vertical space) -- also drops it from
 # the taskbar/Alt+Tab and disables WM dragging entirely. Implied by
 # snap_below_title below whenever that's set.

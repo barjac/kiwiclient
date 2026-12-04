@@ -1,0 +1,17 @@
+# Band limits drawn above the passband line in kiwipanadapter.
+# 'start_kHz stop_kHz label' per line, '#' comments. Segments with the same
+# label are one band: the passband line turns red when it's in that band but
+# not wholly inside one segment.
+#
+# UK 60m (Ofcom, Full licence only, secondary): 11 segments
+5258.5  5264.0  60m
+5276.0  5284.0  60m
+5288.5  5292.0  60m
+5298.0  5307.0  60m
+5313.0  5323.0  60m
+5333.0  5338.0  60m
+5354.0  5358.0  60m
+5362.0  5374.5  60m
+5378.0  5382.0  60m
+5395.0  5401.5  60m
+5403.5  5406.5  60m

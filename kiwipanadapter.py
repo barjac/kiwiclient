@@ -35,6 +35,7 @@ import numpy as np
 import soundcard as sc
 import tkinter as tk
 from tkinter import ttk
+import tkinter.font as tkfont
 
 from kiwi.client import (KiwiSDRStream, KiwiDownError, KiwiTooBusyError, KiwiBadPasswordError,
                          KiwiConnectionError, KiwiCampError, KiwiTimeLimitError)
@@ -55,6 +56,7 @@ except ImportError:
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_SDR_LIST = os.path.join(SCRIPT_DIR, 'sdr_list.txt')
 DEFAULT_CONFIG = os.path.join(SCRIPT_DIR, 'panadapter.conf')
+DEFAULT_BAND_PLAN = os.path.join(SCRIPT_DIR, 'band_plan.txt')
 WF_NATIVE_BINS = 1024   # matches Kiwi's fixed waterfall bin count -- native buffer width
 MAX_FREQ_KHZ = 30000.0  # Kiwi's full tunable range; zoom 0 spans this whole width
 MAX_HISTORY_ROWS = 600  # native buffer height (scrollback); displayed height can be less or more
@@ -393,6 +395,7 @@ CONFIG_SCHEMA = {
     'auto_mode_by_band': parse_bool,
     'reverse_sideband': parse_bool,
     'centre_freq_readout': parse_bool,
+    'band_plan': str,
     'hide_titlebar': parse_bool,
     'snap_below_title': str,
     'snap_bottom_margin_px': int,
@@ -615,6 +618,9 @@ def load_config(path):
             f.write("# Show the signal's centre frequency (dial +1500Hz on USB, -1500Hz on LSB)\n")
             f.write("# in the readout, to match a FreeDV that shows centre frequencies.\n")
             f.write("centre_freq_readout  false\n")
+            f.write("# Band limits drawn above the passband line: 'start_kHz stop_kHz label' per\n")
+            f.write("# line (ships with the UK 60m segments). 'none' turns the line off.\n")
+            f.write("# band_plan  band_plan.txt\n")
             f.write("# Remove this window's titlebar (saves vertical space, needs python-xlib) --\n")
             f.write("# stays fully window-manager-managed, just has no titlebar left to drag by.\n")
             f.write("# Implied by snap_below_title below whenever that's set.\n")
@@ -951,6 +957,56 @@ def _parse_sdr_tokens(parts):
     port = int(parts[-1])
     name = ' '.join(parts[:-2]) if len(parts) > 2 else host
     return name, host, port, mimic_browser, no_sound
+
+
+def load_band_plan(path):
+    """Flat text file: 'start_kHz stop_kHz label' per line, '#' comments,
+    blank lines ignored. Each line is one allocated segment; segments sharing
+    a label form one band (UK 60m is 11 segments labelled 60m). Returns a
+    list of (lo_khz, hi_khz, label). A missing file, or path 'none', gives an
+    empty plan: no limits line is drawn."""
+    if not path or path.lower() == 'none':
+        return []
+    path = os.path.join(SCRIPT_DIR, os.path.expanduser(path))   # relative to this script
+    if not os.path.exists(path):
+        logging.warning('band plan %s not found, no band limits shown', path)
+        return []
+    plan = []
+    with open(path) as f:
+        for n, line in enumerate(f, 1):
+            tokens = line.split('#', 1)[0].split()
+            if not tokens:
+                continue
+            try:
+                lo, hi = float(tokens[0]), float(tokens[1])
+            except (IndexError, ValueError):
+                logging.warning('%s line %d: expected "start_kHz stop_kHz label", ignored', path, n)
+                continue
+            if hi <= lo:
+                logging.warning('%s line %d: stop is not above start, ignored', path, n)
+                continue
+            plan.append((lo, hi, tokens[2] if len(tokens) > 2 else ''))
+    plan.sort()
+    return plan
+
+
+def passband_in_plan(plan, lo_khz, hi_khz):
+    """False only when the passband touches a planned band (the span from its
+    lowest segment start to its highest segment stop) without lying wholly
+    inside one of that band's segments. Away from every planned band there's
+    nothing to check against, so it's True."""
+    bands = {}
+    for lo, hi, label in plan:
+        b = bands.setdefault(label, [lo, hi, []])
+        b[0] = min(b[0], lo)
+        b[1] = max(b[1], hi)
+        b[2].append((lo, hi))
+    for band_lo, band_hi, segments in bands.values():
+        if hi_khz < band_lo or lo_khz > band_hi:
+            continue
+        if not any(lo <= lo_khz and hi_khz <= hi for lo, hi in segments):
+            return False
+    return True
 
 
 def load_sdr_list(path):
@@ -2187,6 +2243,7 @@ class PanadapterApp:
         self._pb_mode = None
         self._wf_offset_khz = 0.0
         self._centre_freq_readout = options.centre_freq_readout
+        self._band_plan = load_band_plan(options.band_plan)
         self._pb_highcut_hz = None
 
         if self._manual:
@@ -2535,7 +2592,9 @@ class PanadapterApp:
         self._smeter_canvas = tk.Canvas(meter, height=20, highlightthickness=0, bg='black')
         self._smeter_canvas.pack(side='left', fill='x', expand=True, padx=4)
 
-        self._freqaxis_canvas = tk.Canvas(self._root, height=22, highlightthickness=0, bg='black')
+        # Room for the digits, the band-limits line and the passband line
+        self._freqaxis_canvas = tk.Canvas(self._root, height=32, highlightthickness=0, bg='black')
+        self._axis_font = tkfont.Font(font=('TkFixedFont', 11, 'bold'))
         self._freqaxis_canvas.pack(side='top', fill='x')
 
         self._canvas = tk.Canvas(self._root, highlightthickness=0, bg='black')
@@ -3848,42 +3907,80 @@ class PanadapterApp:
             return
         self._freq_axis_key = key
         c.delete('all')
+        wf = self._canvas
+        wf.delete('wftick')
         span = stop_khz - start_khz
         if span <= 0:
             return
 
+        def to_x(f):
+            return int((f - start_khz) / span * w)
+
+        # Rows of the strip, from the bottom: passband line (h-2..h), band-
+        # limits line (band_y), tick tops, then the digits above the ticks.
+        # The ticks are drawn first so both lines pass over them, and carry
+        # on a few pixels into the waterfall below.
+        band_y = h - 8
+        minor_top, major_top = h - 10, h - 13
+        minor_wf, major_wf = 4, 8
+
         minor_khz, major_khz = nice_tick_step(span)
 
         for f in tick_positions(start_khz, stop_khz, minor_khz):
-            x = int((f - start_khz) / span * w)
-            c.create_line(x, h, x, h - 6, fill='#a0a0a0', width=2)
+            x = to_x(f)
+            c.create_line(x, h, x, minor_top, fill='#a0a0a0', width=2)
+            wf.create_line(x, 0, x, minor_wf, fill='#a0a0a0', width=2, tags='wftick')
 
         label_fmt = '%.3f' if major_khz < 1 else '%.0f'
+        last_right = None
         for f in tick_positions(start_khz, stop_khz, major_khz):
-            x = int((f - start_khz) / span * w)
-            c.create_line(x, h, x, h - 6, fill='#a0a0a0', width=2)
-            c.create_text(x, h - 7, text=label_fmt % f, fill='white', anchor='s', font=('TkFixedFont', 9, 'bold'))
+            x = to_x(f)
+            c.create_line(x, h, x, major_top, fill='#a0a0a0', width=2)
+            wf.create_line(x, 0, x, major_wf, fill='#a0a0a0', width=2, tags='wftick')
+            text = label_fmt % f
+            half = self._axis_font.measure(text) / 2.0
+            # Skip a label that would run into the one before it (long
+            # labels like 5363.500 at narrow spans, or a narrow window)
+            if last_right is not None and x - half < last_right + 6:
+                continue
+            c.create_text(x, major_top - 1, text=text, fill='white', anchor='s', font=self._axis_font)
+            last_right = x + half
+
+        # Band limits: a cyan bar over each allocated segment in view, with
+        # an upright tick at each edge so the gap between two neighbouring
+        # segments (UK 60m) is easy to see.
+        for lo, hi, _label in self._band_plan:
+            if hi < start_khz or lo > stop_khz:
+                continue
+            x0, x1 = max(0, to_x(lo)), min(w, to_x(hi))
+            c.create_line(x0, band_y, x1, band_y, fill='#00d0ff', width=3)
+            for edge in (lo, hi):
+                if start_khz <= edge <= stop_khz:
+                    xe = to_x(edge)
+                    c.create_line(xe, band_y - 5, xe, band_y + 4, fill='#00d0ff', width=2)
 
         # The marker sits on the signal centre (dial + _wf_offset_khz, the
         # middle of the view), not the dial: marker_freq stays the dial
         # because the passband below is relative to it.
         centre_khz = marker_freq + self._wf_offset_khz if marker_freq is not None else None
         if centre_khz is not None and start_khz <= centre_khz <= stop_khz:
-            x = int((centre_khz - start_khz) / span * w)
+            x = to_x(centre_khz)
             c.create_line(x, 0, x, h, fill=marker_color, width=2)
 
-        # Passband indicator: a thin yellow line just above the waterfall's
-        # top edge (this strip's bottom row), spanning the active demod
-        # filter's lowcut..highcut, positioned relative to the dial/marker
-        # frequency -- its length is the bandwidth, its position is where
-        # that passband actually sits in absolute frequency.
+        # Passband indicator: a thin line just above the waterfall's top edge
+        # (this strip's bottom row), spanning the active demod filter's
+        # lowcut..highcut, positioned relative to the dial/marker frequency --
+        # its length is the bandwidth, its position is where that passband
+        # actually sits in absolute frequency. Yellow normally; red when it's
+        # in a planned band but not wholly inside one segment.
         if marker_freq is not None and self._pb_lowcut_hz is not None and self._pb_highcut_hz is not None:
             lo_khz = marker_freq + self._pb_lowcut_hz / 1000.0
             hi_khz = marker_freq + self._pb_highcut_hz / 1000.0
-            x0 = int((lo_khz - start_khz) / span * w)
-            x1 = int((hi_khz - start_khz) / span * w)
+            x0 = to_x(lo_khz)
+            x1 = to_x(hi_khz)
             if x1 != x0:
-                c.create_line(x0, h - 1, x1, h - 1, fill='yellow', width=3)
+                colour = 'yellow' if passband_in_plan(self._band_plan, lo_khz, hi_khz) else 'red'
+                c.create_line(x0, h - 1, x1, h - 1, fill=colour, width=3)
 
     # -- drag-to-tune: grab-and-pan the waterfall under a fixed center marker -------
 
@@ -4053,6 +4150,12 @@ def parse_args():
                     help='show the signal\'s centre frequency (dial +1500Hz on USB, -1500Hz on LSB) '
                          'in the readout, to match a FreeDV that shows centre frequencies '
                          '(config: centre_freq_readout, default false)')
+    p.add_argument('--band-plan', dest='band_plan',
+                    default=cfg.get('band_plan', DEFAULT_BAND_PLAN),
+                    help='file of allocated band segments ("start_kHz stop_kHz label" per line) '
+                         'drawn as a limits line above the passband; the passband line turns red '
+                         'when it is in a listed band but not wholly inside one segment. "none" '
+                         'turns it off (config: band_plan, default band_plan.txt next to this script)')
     p.add_argument('--hide-titlebar', dest='hide_titlebar', action='store_true',
                     default=cfg.get('hide_titlebar', False),
                     help='remove this window\'s titlebar/border (via _MOTIF_WM_HINTS, needs '
