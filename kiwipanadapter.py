@@ -276,8 +276,10 @@ BAND_DEFAULT_MODE = {
 # combo entry a given frequency falls in (see _toggle_auto_manual carrying
 # the current Auto/rigctl frequency into Manual) -- not authoritative for
 # any regulatory purpose, just wide enough to cover typical allocations.
+# 60m covers the UK segments (5258.5-5406.5), the US channels (dial 5330.5-
+# 5403.5) and the ITU block (5351.5-5366.5).
 BAND_RANGES_KHZ = {
-    '160m': (1800.0, 2000.0), '80m': (3500.0, 4000.0), '60m': (5330.0, 5410.0),
+    '160m': (1800.0, 2000.0), '80m': (3500.0, 4000.0), '60m': (5250.0, 5450.0),
     '40m': (7000.0, 7300.0), '30m': (10100.0, 10150.0), '20m': (14000.0, 14350.0),
     '17m': (18068.0, 18168.0), '15m': (21000.0, 21450.0), '12m': (24890.0, 24990.0),
     '10m': (28000.0, 29700.0),
