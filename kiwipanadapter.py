@@ -618,8 +618,8 @@ def load_config(path):
             f.write("# Show the signal's centre frequency (dial +1500Hz on USB, -1500Hz on LSB)\n")
             f.write("# in the readout, to match a FreeDV that shows centre frequencies.\n")
             f.write("centre_freq_readout  false\n")
-            f.write("# Band limits drawn above the passband line: 'start_kHz stop_kHz label' per\n")
-            f.write("# line (ships with the UK 60m segments). 'none' turns the line off.\n")
+            f.write("# Band limits drawn above the passband line: 'start_kHz stop_kHz label [info]'\n")
+            f.write("# per line (ships with the UK 60m segments and the ITU 60m block, 'info'). 'none' turns it off.\n")
             f.write("# band_plan  band_plan.txt\n")
             f.write("# Remove this window's titlebar (saves vertical space, needs python-xlib) --\n")
             f.write("# stays fully window-manager-managed, just has no titlebar left to drag by.\n")
@@ -960,11 +960,13 @@ def _parse_sdr_tokens(parts):
 
 
 def load_band_plan(path):
-    """Flat text file: 'start_kHz stop_kHz label' per line, '#' comments,
-    blank lines ignored. Each line is one allocated segment; segments sharing
-    a label form one band (UK 60m is 11 segments labelled 60m). Returns a
-    list of (lo_khz, hi_khz, label). A missing file, or path 'none', gives an
-    empty plan: no limits line is drawn."""
+    """Flat text file: 'start_kHz stop_kHz label [info]' per line, '#'
+    comments, blank lines ignored. Each line is one allocated segment;
+    segments sharing a label form one band (UK 60m is 11 segments labelled
+    60m). A trailing 'info' marks a segment shown for information only (the
+    ITU 60m block): drawn on its own row, never checked against the passband.
+    Returns a list of (lo_khz, hi_khz, label, info). A missing file, or path
+    'none', gives an empty plan: no limits line is drawn."""
     if not path or path.lower() == 'none':
         return []
     path = os.path.join(SCRIPT_DIR, os.path.expanduser(path))   # relative to this script
@@ -985,7 +987,8 @@ def load_band_plan(path):
             if hi <= lo:
                 logging.warning('%s line %d: stop is not above start, ignored', path, n)
                 continue
-            plan.append((lo, hi, tokens[2] if len(tokens) > 2 else ''))
+            info = len(tokens) > 3 and tokens[3].lower() == 'info'
+            plan.append((lo, hi, tokens[2] if len(tokens) > 2 else '', info))
     plan.sort()
     return plan
 
@@ -994,9 +997,11 @@ def passband_in_plan(plan, lo_khz, hi_khz):
     """False only when the passband touches a planned band (the span from its
     lowest segment start to its highest segment stop) without lying wholly
     inside one of that band's segments. Away from every planned band there's
-    nothing to check against, so it's True."""
+    nothing to check against, so it's True. 'info' segments are ignored."""
     bands = {}
-    for lo, hi, label in plan:
+    for lo, hi, label, info in plan:
+        if info:
+            continue
         b = bands.setdefault(label, [lo, hi, []])
         b[0] = min(b[0], lo)
         b[1] = max(b[1], hi)
@@ -2592,8 +2597,8 @@ class PanadapterApp:
         self._smeter_canvas = tk.Canvas(meter, height=20, highlightthickness=0, bg='black')
         self._smeter_canvas.pack(side='left', fill='x', expand=True, padx=4)
 
-        # Room for the digits, the band-limits line and the passband line
-        self._freqaxis_canvas = tk.Canvas(self._root, height=32, highlightthickness=0, bg='black')
+        # Room for the digits, two band-limits lines and the passband line
+        self._freqaxis_canvas = tk.Canvas(self._root, height=36, highlightthickness=0, bg='black')
         self._axis_font = tkfont.Font(font=('TkFixedFont', 11, 'bold'))
         self._freqaxis_canvas.pack(side='top', fill='x')
 
@@ -3917,11 +3922,12 @@ class PanadapterApp:
             return int((f - start_khz) / span * w)
 
         # Rows of the strip, from the bottom: passband line (h-2..h), band-
-        # limits line (band_y), tick tops, then the digits above the ticks.
-        # The ticks are drawn first so both lines pass over them, and carry
-        # on a few pixels into the waterfall below.
-        band_y = h - 8
-        minor_top, major_top = h - 10, h - 13
+        # limits line (band_y), information-only limits line (info_y), tick
+        # tops, then the digits above the ticks. The ticks are drawn first so
+        # the lines pass over them, and carry on a few pixels into the
+        # waterfall below.
+        band_y, info_y = h - 8, h - 13
+        minor_top, major_top = h - 10, h - 16
         minor_wf, major_wf = 4, 8
 
         minor_khz, major_khz = nice_tick_step(span)
@@ -3946,18 +3952,20 @@ class PanadapterApp:
             c.create_text(x, major_top - 1, text=text, fill='white', anchor='s', font=self._axis_font)
             last_right = x + half
 
-        # Band limits: a green ("go") bar over each allocated segment in view, with
-        # an upright tick at each edge so the gap between two neighbouring
-        # segments (UK 60m) is easy to see.
-        for lo, hi, _label in self._band_plan:
+        # Band limits: a green ("go") bar over each allocated segment in view,
+        # with an upright tick at each edge so the gap between two
+        # neighbouring segments (UK 60m) is easy to see. Information-only
+        # segments (ITU 60m) get a blue bar on the row above.
+        for lo, hi, _label, info in self._band_plan:
             if hi < start_khz or lo > stop_khz:
                 continue
+            y, colour = (info_y, '#4080ff') if info else (band_y, '#00e000')
             x0, x1 = max(0, to_x(lo)), min(w, to_x(hi))
-            c.create_line(x0, band_y, x1, band_y, fill='#00e000', width=3)
+            c.create_line(x0, y, x1, y, fill=colour, width=3)
             for edge in (lo, hi):
                 if start_khz <= edge <= stop_khz:
                     xe = to_x(edge)
-                    c.create_line(xe, band_y - 5, xe, band_y + 4, fill='#00e000', width=2)
+                    c.create_line(xe, y - 3, xe, y + 3, fill=colour, width=2)
 
         # The marker sits on the signal centre (dial + _wf_offset_khz, the
         # middle of the view), not the dial: marker_freq stays the dial
@@ -4152,7 +4160,7 @@ def parse_args():
                          '(config: centre_freq_readout, default false)')
     p.add_argument('--band-plan', dest='band_plan',
                     default=cfg.get('band_plan', DEFAULT_BAND_PLAN),
-                    help='file of allocated band segments ("start_kHz stop_kHz label" per line) '
+                    help='file of allocated band segments ("start_kHz stop_kHz label [info]" per line) '
                          'drawn as a limits line above the passband; the passband line turns red '
                          'when it is in a listed band but not wholly inside one segment. "none" '
                          'turns it off (config: band_plan, default band_plan.txt next to this script)')
