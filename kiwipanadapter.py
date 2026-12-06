@@ -3614,7 +3614,7 @@ class PanadapterApp:
             self._set_status('Connected')
             dial_khz = latest['center'] - self._wf_offset_khz
             if self._centre_freq_readout and self._signal_offset_hz():
-                self._freq_var.set('Centre %.3f kHz' % (dial_khz + self._signal_offset_hz() / 1000.0))
+                self._freq_var.set('c%.3f kHz' % (dial_khz + self._signal_offset_hz() / 1000.0))
             else:
                 self._freq_var.set('%.3f kHz' % dial_khz)
             self._ingest_row(latest)
@@ -4171,8 +4171,8 @@ def parse_args():
     p.add_argument('--centre-freq-readout', dest='centre_freq_readout', action='store_true',
                     default=cfg.get('centre_freq_readout', False),
                     help='show the signal\'s centre frequency (dial +1500Hz on USB, -1500Hz on LSB) '
-                         'in the readout, to match a FreeDV that shows centre frequencies '
-                         '(config: centre_freq_readout, default false)')
+                         'in the readout with a "c" prefix (e.g. c5366.500 kHz), to match a FreeDV '
+                         'that shows centre frequencies (config: centre_freq_readout, default false)')
     p.add_argument('--band-plan', dest='band_plan',
                     default=cfg.get('band_plan', DEFAULT_BAND_PLAN),
                     help='file of allocated band segments ("start_kHz stop_kHz label [info]" per line) '

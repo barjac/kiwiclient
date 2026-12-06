@@ -41,7 +41,8 @@ reverse_sideband  false
 
 # Show the signal's centre frequency (dial +1500Hz on USB, -1500Hz on LSB) in
 # the readout, to match a FreeDV that shows centre frequencies (freedv-gui PR
-# 1410). The waterfall is centred on the signal either way.
+# 1410). Shown with a "c" prefix, e.g. c5366.500 kHz. The waterfall is
+# centred on the signal either way.
 centre_freq_readout  false
 
 # Band limits drawn above the passband line, from a file of 'start_kHz
