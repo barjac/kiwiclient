@@ -38,11 +38,17 @@ and a `git pull` here then updates them.
   script names FreeDV's settings file in `FREEDV_CONF`). When FreeDV drives
   the radio itself, `panadapter.conf`'s `rigctl_host`/`rigctl_port` are used.
 - `after-freedv` stops it.
-- `restart-panadapter` restarts the panadapter while FreeDV is running,
-  with the settings the start script gave it: it reads `FREEDV_CONF` and
-  `FREEDV_RADE` from the running FreeDV and runs the radio's
-  `hooks/before-freedv` again. It isn't linked into the hooks folder. For a
-  "Restart panadapter" icon on the desktop and in the menu, run once:
+- `restart-panadapter` starts or restarts the panadapter. While FreeDV is
+  running it uses the settings the start script gave it: it reads
+  `FREEDV_CONF` and `FREEDV_RADE` from the running FreeDV and runs the
+  radio's `hooks/before-freedv` again. Without FreeDV it starts the
+  panadapter for the radio whose hooks are set up (a list to pick from if
+  there are several), with `panadapter.conf`'s own settings (rig control,
+  SPK): in Auto if the rig answers on `rigctl_host`/`rigctl_port` (a
+  rigctld running by itself and the radio on), so it still follows the
+  radio, e.g. on SSB; otherwise in Manual. Starting FreeDV later replaces
+  it with one in Auto as usual. It isn't linked into the hooks folder. For a "Start panadapter"
+  icon on the desktop and in the menu, run once:
 
       ~/GIT/kiwiclient/freedv-hooks/restart-panadapter --install-icon
 

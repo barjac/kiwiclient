@@ -90,6 +90,26 @@ if [[ -f ${FREEDV_CONF:-} ]]; then
     fi
 fi
 
+# Started without FreeDV (restart-panadapter with no FreeDV running): Auto
+# if the rig answers on panadapter.conf's rigctl address (rigctld running
+# by itself, radio on), so it still follows the radio, e.g. on SSB;
+# otherwise Manual. Neither is saved: the next start with FreeDV is in Auto
+# as usual.
+if [[ ${PANADAPTER_NO_FREEDV:-} == 1 ]]; then
+    conf="$KIWI_DIR/panadapter.conf"
+    host=$(awk '$1 == "rigctl_host" { print $2; exit }' "$conf" 2>/dev/null)
+    port=$(awk '$1 == "rigctl_port" { print $2; exit }' "$conf" 2>/dev/null)
+    host=${host:-127.0.0.1} port=${port:-6400}
+    freq=$(timeout 3 bash -c 'exec 3<>"/dev/tcp/$1/$2" && echo f >&3 && read -r l <&3 && echo "$l"' \
+           _ "$host" "$port" 2>/dev/null)
+    if [[ $freq =~ ^[0-9]+$ ]] && (( freq > 0 )); then
+        say "No FreeDV; the rig answers at $host:$port ($freq Hz): Auto"
+    else
+        say "No FreeDV and no answer from the rig at $host:$port: Manual"
+        args+=(--manual-active)
+    fi
+fi
+
 say "Starting panadapter"
 # 9>&- : don't hold the start script's lock (see freedv-rade-setup)
 FREEDV_LINKS="$LINKS" GDK_BACKEND=x11 nohup "$KIWI_DIR/kiwipanadapter.py" "${args[@]}" \

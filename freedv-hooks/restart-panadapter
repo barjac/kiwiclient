@@ -1,24 +1,29 @@
 #!/bin/bash
-# Restart kiwipanadapter while FreeDV is running, with the same settings
-# the radio's start script gave it (radio RX node, RADE mode, rig control).
+# Start or restart kiwipanadapter. While FreeDV is running, it gets the
+# same settings the radio's start script gave it (radio RX node, RADE mode,
+# rig control). Without FreeDV it starts in Manual, with panadapter.conf's
+# own settings: Auto if the rig answers on its rigctl address, else Manual.
 #
-#   restart-panadapter                 restart it
-#   restart-panadapter --install-icon  put a "Restart panadapter" icon on the
+#   restart-panadapter                 start or restart it
+#   restart-panadapter --install-icon  put a "Start panadapter" icon on the
 #                                      desktop and in the menu
 #
 # FreeDV started by a freedv-rade-setup start script carries FREEDV_CONF (its
 # settings file, in the radio's folder) and FREEDV_RADE in its environment.
 # They are read from the running FreeDV and the radio's own
 # hooks/before-freedv is run again: it closes the running panadapter the same
-# way as its close button, then starts a new one. The log
-# (kiwipanadapter.log in the radio's folder) is appended to, not replaced.
+# way as its close button, then starts a new one. Without FreeDV, the
+# radio's folder is the one under ~/.config/freedv-rade-setup with the hooks
+# set up (a list to pick from if there are several), and the hook is run
+# with PANADAPTER_NO_FREEDV=1. The log (kiwipanadapter.log in the radio's
+# folder) is appended to, not replaced.
 
 SELF="$(readlink -f "$0")"
 
 # Shown in a window when run from the icon (no terminal), else on stderr.
 fail() {
     if [[ ! -t 2 ]] && command -v zenity >/dev/null; then
-        zenity --error --title="Restart panadapter" --width=400 --text="$1" 2>/dev/null
+        zenity --error --title="Start panadapter" --width=400 --text="$1" 2>/dev/null
     else
         echo "restart-panadapter: $1" >&2
     fi
@@ -37,8 +42,8 @@ install_icon() {
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Restart panadapter
-Comment=Restart kiwipanadapter with FreeDV's settings, while FreeDV is running
+Name=Start panadapter
+Comment=Start or restart kiwipanadapter: with FreeDV's settings while FreeDV is running, else on its own
 Exec=$SELF
 Icon=view-refresh
 Terminal=false
@@ -63,10 +68,33 @@ for pid in $(pgrep -u "$USER" -f "freedv -f "); do
     rade=$(sed -n 's/^FREEDV_RADE=//p' <<< "$env")
     break
 done
-[[ -n $conf ]] || fail "FreeDV isn't running (started from a radio's icon).
-Start FreeDV first: the panadapter is started with FreeDV's settings."
-
-radio_dir=$(dirname "$conf")
+if [[ -n $conf ]]; then
+    radio_dir=$(dirname "$conf")
+    no_freedv="" reason="restarted by restart-panadapter"
+else
+    # No FreeDV: start for the radio whose hooks are set up
+    setup_dir="$HOME/.config/freedv-rade-setup"
+    radios=()
+    for h in "$setup_dir"/*/hooks/before-freedv; do
+        [[ -x $h ]] && radios+=("$(basename "$(dirname "$(dirname "$h")")")")
+    done
+    if (( ${#radios[@]} == 0 )); then
+        fail "No radio in $setup_dir has the panadapter hooks set up
+(see freedv-hooks/README.md)."
+    elif (( ${#radios[@]} == 1 )); then
+        radio=${radios[0]}
+    elif [[ ! -t 0 ]] && command -v zenity >/dev/null; then
+        radio=$(zenity --list --title="Start panadapter" --text="FreeDV isn't running. Start the panadapter for:" \
+                --column=Radio "${radios[@]}" 2>/dev/null) || exit 0
+        [[ -n $radio ]] || exit 0
+    else
+        PS3="FreeDV isn't running. Start the panadapter for: "
+        select radio in "${radios[@]}"; do [[ -n $radio ]] && break; done
+        [[ -n $radio ]] || exit 0
+    fi
+    radio_dir="$setup_dir/$radio"
+    no_freedv=1 reason="started without FreeDV"
+fi
 hook="$radio_dir/hooks/before-freedv"
 [[ -x $hook ]] || fail "$hook not found.
 The panadapter isn't set up to start with FreeDV for this radio
@@ -74,8 +102,8 @@ The panadapter isn't set up to start with FreeDV for this radio
 
 # Run through the radio's hooks link, as the start script does: the hook
 # finds the radio's folder from its own path.
-out=$(FREEDV_CONF="$conf" FREEDV_RADE="$rade" \
-      PANADAPTER_START_REASON="restarted by restart-panadapter" "$hook" 2>&1) \
+out=$(FREEDV_CONF="$conf" FREEDV_RADE="$rade" PANADAPTER_NO_FREEDV="$no_freedv" \
+      PANADAPTER_START_REASON="$reason" "$hook" 2>&1) \
     || fail "before-freedv failed:
 $out"
 
