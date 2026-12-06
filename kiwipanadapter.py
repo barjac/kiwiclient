@@ -2819,6 +2819,19 @@ class PanadapterApp:
         # changing away from Stopped/Connected.
         self._set_status('Connecting')
         self._root.update()
+        # update() above runs any queued clicks, and a click queued while
+        # the window was blocked (e.g. stopping streams stuck connecting
+        # during a network outage) can start streams of its own from inside
+        # this call -- a nested _on_sdr_change or Play. Creating ours on top
+        # of those overwrote the only references to them, leaving a second
+        # pair running for good: never stopped, never retuned, and feeding
+        # its stale-frequency rows into the same queue, so the readout and
+        # waterfall flipped between two frequencies several times a second
+        # (seen 2026-12-06: four connections to one Kiwi). Never leave a
+        # running worker behind here.
+        if self._worker is not None or self._audio_worker is not None:
+            logging.warning('streams already running at start (nested start), stopping them first')
+            self._teardown_workers()
         with self._freq_lock:
             dial_freq = self._current_freq_khz if self._current_freq_khz is not None else self._options.default_freq
         freq = self._sdr_tune_freq(dial_freq)
@@ -2891,6 +2904,12 @@ class PanadapterApp:
             except Exception:
                 pass
             self._reconnect_after_id = None
+        self._teardown_workers()
+
+    def _teardown_workers(self):
+        """Stop both stream workers, if running. Each one's own run_event is
+        cleared, so a worker still stuck connecting when its join times out
+        exits on its own as soon as it wakes."""
         if self._worker is not None:
             self._run_event.clear()
             try:
@@ -2992,24 +3011,7 @@ class PanadapterApp:
             # Tear down whichever side is still up too -- restarting only the
             # dead side while leaving a now-aging companion connection in
             # place is exactly the pattern that was observed to never work.
-            if self._worker is not None:
-                self._run_event.clear()
-                try:
-                    self._wf_stream.close()
-                except Exception:
-                    pass
-                self._worker.join(timeout=2)
-                self._worker = None
-                self._wf_stream = None
-            if self._audio_worker is not None:
-                self._audio_run_event.clear()
-                try:
-                    self._audio_stream.close()
-                except Exception:
-                    pass
-                self._audio_worker.join(timeout=2)
-                self._audio_worker = None
-                self._audio_stream = None
+            self._teardown_workers()
             self._start_stream(sdr_entry)
             self._set_status(retry_text)   # _start_stream resets it to Connecting
 
