@@ -2897,16 +2897,16 @@ class PanadapterApp:
             # Mode/B-W selection on top of it (SDR switch, Start, reconnect).
             self._apply_manual_passband()
 
-    def _stop_stream(self):
+    def _stop_stream(self, join_timeout=2):
         if self._reconnect_after_id is not None:
             try:
                 self._root.after_cancel(self._reconnect_after_id)
             except Exception:
                 pass
             self._reconnect_after_id = None
-        self._teardown_workers()
+        self._teardown_workers(join_timeout)
 
-    def _teardown_workers(self):
+    def _teardown_workers(self, join_timeout=2):
         """Stop both stream workers, if running. Each one's own run_event is
         cleared, so a worker still stuck connecting when its join times out
         exits on its own as soon as it wakes."""
@@ -2916,7 +2916,7 @@ class PanadapterApp:
                 self._wf_stream.close()
             except Exception:
                 pass
-            self._worker.join(timeout=2)
+            self._worker.join(timeout=join_timeout)
             self._worker = None
             self._wf_stream = None
         if self._audio_worker is not None:
@@ -2925,7 +2925,7 @@ class PanadapterApp:
                 self._audio_stream.close()
             except Exception:
                 pass
-            self._audio_worker.join(timeout=2)
+            self._audio_worker.join(timeout=join_timeout)
             self._audio_worker = None
             self._audio_stream = None
 
@@ -3081,7 +3081,11 @@ class PanadapterApp:
         # on the still-active SDR while actually disconnecting from it, and
         # only swap to the new name once we really start connecting to it,
         # so the box always reflects what's actually live, not what's queued.
-        if self._active_sdr is not None:
+        # Only while something is actually live, though: an SDR that is
+        # failing (retrying, or given up) has nothing to disconnect from,
+        # and keeping its name up just made the switch look ignored.
+        connected = getattr(self, '_is_connected', False)
+        if self._active_sdr is not None and connected:
             self._sdr_var.set(self._active_sdr['name'])
         # Selecting the dropdown item leaves the Combobox's whole displayed
         # text highlighted (Entry-internal selection state, independent of
@@ -3095,9 +3099,18 @@ class PanadapterApp:
         # look like it did nothing for a couple of seconds. update_idletasks()
         # alone wasn't enough to force the actual repaint out to the display
         # before the blocking joins below ran; update() forces that.
-        self._set_status('Disconnecting' if getattr(self, '_is_connected', False) else 'Connecting')
+        self._set_status('Disconnecting' if connected else 'Connecting')
+        # Clear the old SDR's picture, frequency and level now too, so
+        # nothing of it (or of its error) is left showing while it stops.
+        self._reset_display_state()
+        self._redraw()
+        self._freq_var.set('-- kHz')
+        self._dbm_var.set('-- dBm')
         self._root.update()
-        self._stop_stream()
+        # A failing SDR's workers are usually stuck in a connect timeout (up
+        # to 10s); waiting 2s on each only froze the window. Their run_events
+        # are cleared, so they still exit on their own when they wake.
+        self._stop_stream(join_timeout=2 if connected else 0.2)
         self._reset_display_state()
         self._reconnect_retry_count = 0
         self._sdr_var.set(entry['name'])
