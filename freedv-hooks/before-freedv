@@ -90,12 +90,17 @@ if [[ -f ${FREEDV_CONF:-} ]]; then
     fi
 fi
 
-# Started without FreeDV (restart-panadapter with no FreeDV running): Auto
+# Started without FreeDV (restart-panadapter with no FreeDV running): no
+# FreeDV Reporter to snap below, so a normal window with a title bar, to
+# move and change the height of by hand (saved, apart from the snapped
+# place; the width stays full screen).
+# Auto
 # if the rig answers on panadapter.conf's rigctl address (rigctld running
 # by itself, radio on), so it still follows the radio, e.g. on SSB;
 # otherwise Manual. Neither is saved: the next start with FreeDV is in Auto
 # as usual.
 if [[ ${PANADAPTER_NO_FREEDV:-} == 1 ]]; then
+    args+=(--snap-below-title "")
     conf="$KIWI_DIR/panadapter.conf"
     host=$(awk '$1 == "rigctl_host" { print $2; exit }' "$conf" 2>/dev/null)
     port=$(awk '$1 == "rigctl_port" { print $2; exit }' "$conf" 2>/dev/null)

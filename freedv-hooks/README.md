@@ -46,8 +46,11 @@ and a `git pull` here then updates them.
   there are several), with `panadapter.conf`'s own settings (rig control,
   SPK): in Auto if the rig answers on `rigctl_host`/`rigctl_port` (a
   rigctld running by itself and the radio on), so it still follows the
-  radio, e.g. on SSB; otherwise in Manual. Starting FreeDV later replaces
-  it with one in Auto as usual. It isn't linked into the hooks folder. For a "Start panadapter"
+  radio, e.g. on SSB; otherwise in Manual. It isn't snapped below the
+  Reporter then: it has a normal title bar, to move it and change its
+  height (the width stays full screen), and these are remembered for next
+  time. Starting FreeDV later replaces it with one
+  in Auto as usual. It isn't linked into the hooks folder. For a "Start panadapter"
   icon on the desktop and in the menu, run once:
 
       ~/GIT/kiwiclient/freedv-hooks/restart-panadapter --install-icon

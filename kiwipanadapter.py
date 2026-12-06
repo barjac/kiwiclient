@@ -2349,7 +2349,16 @@ class PanadapterApp:
             # at some default one first.
             self._root.withdraw()
         screen_w = self._root.winfo_screenwidth()
-        geometry = '%dx%d' % (screen_w, self._options.window_height)
+        # A window opened about as tall as the screen gets maximized by the
+        # window manager (KWin does), and a maximized window ignores the
+        # snap's geometry: seen 2026-12-06 after a maximized standalone
+        # window's height (994) was saved. Snapped, the height is set by the
+        # snap anyway, so start modest; otherwise cap the saved height.
+        if self._options.snap_below_title:
+            height = DEFAULT_WINDOW_HEIGHT
+        else:
+            height = min(self._options.window_height, self._root.winfo_screenheight() * 3 // 4)
+        geometry = '%dx%d' % (screen_w, height)
         if self._options.window_x is not None and self._options.window_y is not None:
             geometry += '+%d+%d' % (self._options.window_x, self._options.window_y)
         self._root.geometry(geometry)
@@ -2362,6 +2371,11 @@ class PanadapterApp:
             self._root.update_idletasks()
             _remove_titlebar(self._root)
             self._root.deiconify()
+        if not self._options.snap_below_title:
+            # Always full screen width (the control bar needs all of it);
+            # only the height can be changed by hand, e.g. started without
+            # FreeDV, with a normal title bar
+            self._root.resizable(False, True)
         if self._options.window_x is not None and self._options.window_y is not None:
             self._correct_window_position(self._options.window_x, self._options.window_y)
 
@@ -3744,8 +3758,16 @@ class PanadapterApp:
             self._root.after_cancel(self._geometry_save_after_id)
         self._geometry_save_after_id = self._root.after(800, self._save_window_geometry)
 
+    def _is_maximized(self):
+        try:
+            return bool(int(self._root.attributes('-zoomed')))
+        except Exception:
+            return False
+
     def _save_window_geometry(self):
         self._geometry_save_after_id = None
+        if self._is_maximized():
+            return   # keep the un-maximized size and place for next time
         try:
             save_config_value(self._options.config, 'window_height', self._root.winfo_height())
             save_config_value(self._options.config, 'window_x', self._root.winfo_x())
@@ -3803,6 +3825,9 @@ class PanadapterApp:
                 # screen_h -- an already-reserved work area has no need for
                 # this, but the small margin is harmless either way).
                 new_h = max(60, bottom_limit - new_y - self._options.snap_bottom_margin_px)
+                # A maximized window ignores geometry requests
+                if self._is_maximized():
+                    self._root.attributes('-zoomed', False)
                 # Recomputed and re-applied every tick, not just when it
                 # changed from last time -- both target and work area can
                 # move independently of each other.
@@ -4147,7 +4172,11 @@ class PanadapterApp:
         if self._geometry_save_after_id is not None:
             self._root.after_cancel(self._geometry_save_after_id)
             self._geometry_save_after_id = None
-        self._save_window_geometry()
+        # Not when snapped: that place is derived afresh each time, and
+        # saving it would overwrite where the window was put by hand when
+        # last started without FreeDV (see _on_root_configure)
+        if not self._options.snap_below_title:
+            self._save_window_geometry()
         if self._manual_band:
             # Capture wherever we're sitting on the current band too, not
             # just bands already left mid-session (see _on_band_change).
