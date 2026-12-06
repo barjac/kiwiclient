@@ -19,3 +19,9 @@
 
 # ITU 60m (WRC-15, secondary, 15W EIRP): information only
 5351.5  5366.5  60m-ITU  info
+
+# UK 17m (Ofcom)
+18068.0  18168.0  17m
+
+# UK 12m (Ofcom)
+24890.0  24990.0  12m
