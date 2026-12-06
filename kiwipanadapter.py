@@ -422,23 +422,14 @@ for _name in MODE_NAMES:
     CONFIG_SCHEMA['bw_%s_width_hz' % _name.lower()] = float
 
 
-# Generous ceiling comfortably above every real per-Kiwi MAX_FREQ seen so
-# far (30000/30720/32000 kHz) -- just enough to catch an obviously-wrong
-# frequency (a stray VHF/UHF value, a unit mixup) before it's ever committed
-# to self._current_freq_khz/self._manual_freq_khz. Either can become the
-# *initial* frequency of the next connection -- any SDR, any session, since
-# manual_freq_khz is persisted to panadapter.conf -- where a bad value
-# crashes LiveAudioStream/LiveWFStream's _setup_rx_params() immediately, on
-# every single connection attempt from then on, not just the one bad retune
-# (hit live 2026-08-09: a stray rigctl value during dummy-rig CAT testing
-# got carried into manual_freq_khz via the Auto->Manual carry-over feature,
-# persisted to disk, and broke every subsequent connection on every restart
-# until this validation was added).
-PLAUSIBLE_MAX_FREQ_KHZ = 40000.0
-
-
+# No upper limit: the rig may be on 70cm, beyond any Kiwi. A frequency
+# outside an SDR's range is the stream's business: it shows No coverage
+# rather than failing (see kiwi_can_tune()). Until 2026-10-19 anything
+# above 40 MHz was refused here, because a stray rigctl value saved as
+# manual_freq_khz once crashed every Kiwi connection at start-up
+# (2026-08-09); the Kiwi streams now park inside their range instead.
 def is_plausible_freq_khz(freq_khz):
-    return freq_khz is not None and 0.0 <= freq_khz <= PLAUSIBLE_MAX_FREQ_KHZ
+    return freq_khz is not None and math.isfinite(freq_khz) and freq_khz > 0.0
 
 
 def zoom_for_span(span_khz, max_freq_khz=MAX_FREQ_KHZ, max_zoom=14):
@@ -1249,6 +1240,20 @@ class FailReasonMixin:
             raise
 
 
+# Where a Kiwi stream sits while the wanted frequency is outside its range.
+KIWI_PARK_FREQ_KHZ = 10000.0
+
+
+def kiwi_can_tune(stream, freq_khz):
+    """Whether this Kiwi can tune to freq_khz (inside its range, allowing
+    for its frequency offset)."""
+    try:
+        stream._remove_freq_offset(freq_khz)
+        return True
+    except Exception:
+        return False
+
+
 class LiveWFStream(FailReasonMixin, KiwiSDRStream):
     """A single waterfall-only Kiwi connection that can be recentered on the fly.
 
@@ -1283,6 +1288,10 @@ class LiveWFStream(FailReasonMixin, KiwiSDRStream):
         self._pending_freq = None
         self._pending_span_khz = None
         self._lock = threading.Lock()
+        # The frequency asked for; self._freq is where the Kiwi is tuned,
+        # which differs while the wanted one is outside its range.
+        self._want_freq = initial_freq_khz
+        self.no_coverage = False
         # Set at construction (rather than left None) so a fresh stream gets
         # one full STREAM_STALE_TIMEOUT_SEC grace period to complete its
         # handshake and deliver a first row before _poll_reconnect could
@@ -1302,6 +1311,9 @@ class LiveWFStream(FailReasonMixin, KiwiSDRStream):
         # error away from center -- e.g. 30 vs 32 MHz is a 6.25% span error.
         self._zoom = zoom_for_span(self._span_khz, max_freq_khz=self.MAX_FREQ)
         self._actual_span_khz = span_for_zoom(self._zoom, max_freq_khz=self.MAX_FREQ)
+        if not kiwi_can_tune(self, self._freq):
+            self.no_coverage = True
+            self._freq = KIWI_PARK_FREQ_KHZ
         self.set_freq(self._freq)
         baseband_freq = self._remove_freq_offset(self._freq)
         self._set_zoom_cf(self._zoom, baseband_freq)
@@ -1335,22 +1347,20 @@ class LiveWFStream(FailReasonMixin, KiwiSDRStream):
             zoom_changed = True
 
         freq_changed = False
-        if pending is not None and pending != self._freq:
+        if pending is not None and pending != self._want_freq:
+            self._want_freq = pending
             # Validate before committing to self._freq -- row['center'] below
-            # re-derives from self._freq on *every* row regardless of
-            # whether a retune just happened, unguarded by any try/except.
-            # A bad rigctl-reported frequency (out of this Kiwi's tunable
-            # range -- e.g. a stray VHF value, or a unit mixup) getting
-            # stuck there would raise on every single subsequent row
-            # forever (this exact traceback, seen live 2026-08-07) instead
-            # of just failing this one retune attempt.
-            try:
-                self._remove_freq_offset(pending)
-            except Exception as e:
-                logging.warning('ignoring invalid retune to %.3f kHz: %s', pending, e)
+            # re-derives from self._freq on *every* row, unguarded, so an
+            # out-of-range value there would raise on every row (seen live
+            # 2026-08-07). Outside the range the Kiwi stays where it is and
+            # the rows are blank (No coverage) until it's back in range.
+            if kiwi_can_tune(self, pending):
+                self.no_coverage = False
+                if pending != self._freq:
+                    self._freq = pending
+                    freq_changed = True
             else:
-                self._freq = pending
-                freq_changed = True
+                self.no_coverage = True
 
         if freq_changed or zoom_changed:
             try:
@@ -1360,6 +1370,9 @@ class LiveWFStream(FailReasonMixin, KiwiSDRStream):
 
         dbm = np.array(samples, dtype=np.float64) - 255.0
         center = self._remove_freq_offset(self._freq)
+        if self.no_coverage:
+            dbm[:] = -255.0
+            center = self._want_freq
         row = {
             'dbm': dbm,
             'start': center - self._actual_span_khz / 2,
@@ -1413,6 +1426,9 @@ class LiveAudioStream(FailReasonMixin, KiwiSDRStream):
         self._start_time = None
         self._resampler = None
         self._output_sample_rate = 0
+        # True while the wanted frequency is outside this Kiwi's range: it
+        # stays tuned where it was and plays silence (see LiveWFStream).
+        self.no_coverage = False
 
         # Audio queue for non-blocking playback
         self._audio_queue = Queue(maxsize=10)
@@ -1510,9 +1526,15 @@ class LiveAudioStream(FailReasonMixin, KiwiSDRStream):
                 self._highcut = passband_hz
                 mode_changed = True
 
-        freq_changed = pending_freq is not None and pending_freq != self._freq
-        if freq_changed:
-            self._freq = pending_freq
+        freq_changed = False
+        if pending_freq is not None:
+            if kiwi_can_tune(self, pending_freq):
+                self.no_coverage = False
+                freq_changed = pending_freq != self._freq
+                if freq_changed:
+                    self._freq = pending_freq
+            else:
+                self.no_coverage = True
 
         if freq_changed or mode_changed:
             try:
@@ -1553,6 +1575,8 @@ class LiveAudioStream(FailReasonMixin, KiwiSDRStream):
     def _queue_audio(self, samples):
         """Queue audio samples for non-blocking playback. Accumulates if queue is full."""
         self._last_data_ts = time.time()
+        if self.no_coverage:
+            samples = np.zeros_like(samples)
         if not self.audio_wanted:
             # Not linked anywhere: don't resample, queue and play audio nobody
             # hears (~12% of a Raspberry Pi 4 core). Start afresh when wanted.
@@ -1714,6 +1738,9 @@ class LiveAudioStream(FailReasonMixin, KiwiSDRStream):
     def _setup_rx_params(self):
         self.set_name(self._options.user)
 
+        if not kiwi_can_tune(self, self._freq):
+            self.no_coverage = True
+            self._freq = KIWI_PARK_FREQ_KHZ
         lowcut = self._lowcut
         if self._modulation == 'am':
             # For AM, ignore the low pass filter cutoff
@@ -3640,7 +3667,7 @@ class PanadapterApp:
             pass
 
         if latest is not None:
-            self._set_status('Connected')
+            self._set_status('No coverage' if getattr(self._wf_stream, 'no_coverage', False) else 'Connected')
             dial_khz = latest['center'] - self._wf_offset_khz
             if self._centre_freq_readout and self._signal_offset_hz():
                 self._freq_var.set('c%.3f kHz' % (dial_khz + self._signal_offset_hz() / 1000.0))
